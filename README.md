@@ -14,10 +14,10 @@ python -m src.runner --config configs/smoke.yaml
 
 | Configuration | n | p | Repetitions per scenario | Steps |
 |---|---:|---:|---:|---:|
-| [Smoke](configs/smoke.yaml) | 120 | 200 | 5 | 1500 |
+| [Smoke](configs/smoke.yaml) | 300 | 500 | 5 | 3000 |
 | [Full](configs/full.yaml) | 300 | 500 | 100 | 4000 |
 
-Run the full simulation with `python -m src.runner --mode full`. Set `n_jobs` in the YAML file to control parallelism.
+Run the full simulation with `python -m src.runner --mode full`. Set `n_jobs` in the YAML file to control parallelism. Set `run_dual_gd: true` to include both experimental Dual-GD variants.
 
 Each run writes a configuration snapshot, trial and summary CSVs, trajectory checkpoints, figures, and a log to `outputs/<run_id>/`. Resume with the same configuration and `--resume outputs/<run_id>`.
 
@@ -25,4 +25,8 @@ Each run writes a configuration snapshot, trial and summary CSVs, trajectory che
 
 Oracle uses the true coefficients. Guo-DDL estimates only the first coordinate. Check the log and trial flags for CG iteration limits, divergence, degrees-of-freedom bounds, and unreachable DDL variance targets. A stop at the final checkpoint may indicate that a longer path is needed.
 
-The implicit Lava solver uses randomized low-rank estimation and warm-started CG. The comparison pipeline also computes a shared spectral basis for diagnostics and other methods.
+IR paths use three-fold CV. Spectral-RIC uses the same degrees of freedom as Spectral-SURE with a penalty multiplier of `log(p)`. Figure 3 shows RIC for spectral IR, with support based on the universal threshold `sqrt(sigma2 * log(p) / n)` applied to the optimization coefficients. The CSV retains the original `5 * alpha` threshold and the `_lambda` comparison alongside `_univ` metrics. Figure 4 compares all six stopping rules.
+
+The implicit Lava solver estimates ridge strength and column weights from the same randomized low-rank decomposition. Warm-started CG uses the original design and at most 60 iterations. The comparison pipeline computes a shared spectral basis separately for diagnostics and other methods.
+
+Guo-DDL searches below the cross-validated nodewise penalty to reach a variance ratio of 1.25. If no crossing is found down to 0.0001 times that penalty, the best observed ratio is reported with `ddl_unreachable` set.

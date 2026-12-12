@@ -4,8 +4,11 @@ import numpy as np
 import pytest
 from scipy.sparse.linalg import cg
 
-from src.baselines import coordinate_path, threshold
-from src.ir_solvers import hadamard, implicit_lava_ir
+from threadpoolctl import threadpool_limits
+
+from src.baselines import coordinate_path, threshold, guo_ddl
+from src.dgp import generate, preprocess, SCENARIOS, trial_rng
+from src.ir_solvers import hadamard, implicit_lava_ir, lava_parameters
 from src.spectral import Spectrum, balance
 
 
@@ -44,3 +47,38 @@ def test_descent(penalty):
 def test_divergence_preserves_valid_prefix():
     path = hadamard(np.eye(5), np.full(5, 1e15), steps=4, eval_every=1)
     assert path.diverged and path.t.tolist() == [0]
+
+
+def test_ddl_reaches_variance_target():
+    rng = np.random.default_rng(123)
+    sample = generate(SCENARIOS[0], rng, n=100, p=160)
+    X, y, scale = preprocess(sample.X, sample.y)
+    with threadpool_limits(1):
+        result = guo_ddl(X, y, sample.beta, 1., scale[0])
+    assert result["ddl_variance_ratio"] == pytest.approx(1.25, abs=1e-6)
+    assert not result["ddl_unreachable"]
+
+
+@pytest.mark.parametrize("scenario", [SCENARIOS[0], SCENARIOS[2]])
+@threadpool_limits.wrap(limits=1)
+def test_balanced_lava_paths(scenario):
+    rng = trial_rng(20261212, scenario, 0)
+    sample = generate(scenario, rng)
+    X, y, scale = preprocess(sample.X, sample.y, sample.standardize)
+    opts = dict(steps=3000, eval_every=15)
+    spec = Spectrum(X)
+    with patch("src.ir_solvers.Spectrum", side_effect=AssertionError):
+        ridge, w = lava_parameters(X, rng)
+        path = implicit_lava_ir(X, y, lambda2=ridge, weights=w, scale=scale, **opts)
+    Q = spec.transform("lava_spectral", ridge)
+    reference = hadamard(Q.apply(X)/w, Q.apply(y), scale=scale*w, **opts)
+    assert not path.diverged and path.cg_limits == 0
+    np.testing.assert_allclose(path.beta, reference.beta, atol=1e-4)
+    Q = spec.transform("lava_spectral")
+    A, exact_w = balance(Q.apply(X))
+    cb = hadamard(A, Q.apply(y), scale=scale*exact_w, **opts)
+    for fit in (path, cb):
+        errors = np.linalg.norm(fit.beta - sample.beta, axis=1)
+        assert errors.min() < .4 and errors.argmin() < len(errors)-1
+    similarity = np.corrcoef(path.beta.ravel(), cb.beta.ravel())[0, 1]
+    assert similarity > .95

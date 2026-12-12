@@ -119,12 +119,11 @@ def noise_variance(Q, X, y, init):
 
 
 def guo_ddl(X, y, init, variance, scale):
-    """Algorithm 1, j=0 only. Increase lambda until target or the zero fit."""
+    """Algorithm 1, j=0 only. Relax the penalty to inflate the variance."""
     P = Spectrum(X[:, 1:]).transform("trim_median")
     x = P.apply(X[:, 0])
     design, _ = balance(P.apply(X[:, 1:]))
     _, start = lasso_cv(design, x, folds=10)
-    end = np.max(np.abs(design.T @ x)) / len(y)
 
     def direction(lam):
         fit = Lasso(alpha=lam, fit_intercept=False, tol=1e-7, max_iter=10000)
@@ -136,10 +135,11 @@ def guo_ddl(X, y, init, variance, scale):
     target = 1.25 * base
     prev = start
     best = (base, start, u)
-    for lam in np.geomspace(start, max(start, end), 25)[1:]:
+    for lam in np.geomspace(start, 1e-4 * start, 49)[1:]:
         u, factor = direction(lam)
         if factor >= target:
-            for _ in range(20):
+            # The lower endpoint (lam) stays on the high-variance side.
+            for _ in range(26):
                 mid = (prev + lam)/2
                 if direction(mid)[1] >= target:
                     lam = mid

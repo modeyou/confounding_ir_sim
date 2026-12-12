@@ -13,9 +13,9 @@ from threadpoolctl import threadpool_limits
 
 from .baselines import guo_ddl, lasso_cv, noise_variance, nonconvex_cv
 from .dgp import generate, preprocess, trial_rng
-from .early_stopping import (METHODS, ORACLE, SURE, FOLD, GLOBAL, NAIVE,
+from .early_stopping import (METHODS, ORACLE, SURE, RIC, FOLD, GLOBAL,
                              SpectralSure, cross_validate, design_pair)
-from .ir_solvers import dual_gd_ir, hadamard, implicit_lava_ir, lava_strength
+from .ir_solvers import dual_gd_ir, hadamard, implicit_lava_ir, lava_parameters
 from .metrics import evaluate, summarize
 from .spectral import Spectrum, balance
 
@@ -55,7 +55,8 @@ def trial(cfg, scenario, rep):
            ddl_ci_covered=int(abs(err) <= ddl["ddl_ci_length"]/2), **ddl)
 
     full = {}
-    ridge = lava_strength(X, rng)
+    ridge, lava_w = lava_parameters(X, rng)
+    arrays["lava_w"] = lava_w
     for m, (kind, cb) in METHODS.items():
         if kind:
             filt = spectrum.transform(kind, ridge if m == "Implicit-Lava-IR" else None)
@@ -78,10 +79,13 @@ def trial(cfg, scenario, rep):
         record("Trim-"+penalty, GLOBAL, now()-start, selected_lambda=lam,
                **evaluate(coef/w/scale, sample))
 
-    for m in [*METHODS, "Dual-GD-IR", "Dual-GD-IR-CB"]:
+    methods = list(METHODS)
+    if cfg.get("run_dual_gd", False):
+        methods.extend(["Dual-GD-IR", "Dual-GD-IR-CB"])
+    for m in methods:
         start = now()
         observer = None
-        extra = {}
+        sigma2 = variance
         if m.startswith("Dual"):
             path = dual_gd_ir(X, y, rng, normalize=m.endswith("CB"), scale=scale, **opts)
         elif m == "Naive-IR":
@@ -90,34 +94,42 @@ def trial(cfg, scenario, rep):
         else:
             kind, cb = METHODS[m]
             TX, Ty = full[m]
-            Z, _, weight = design_pair(TX, Ty, cb)
+            if m == "Implicit-Lava-IR":
+                Z, weight = TX / lava_w, lava_w
+            else:
+                Z, _, weight = design_pair(TX, Ty, cb)
             filt = spectrum.transform(kind, ridge if m == "Implicit-Lava-IR" else None)
             observer = SpectralSure(filt, Z, opts["eta"])
             if m == "Implicit-Lava-IR":
-                path = implicit_lava_ir(X, y, lambda2=ridge, scale=scale, observer=observer, **opts)
+                path = implicit_lava_ir(X, y, lambda2=ridge, weights=weight, scale=scale,
+                                        observer=observer, **opts)
             else:
                 path = hadamard(Z, Ty, scale=scale*weight, observer=observer, **opts)
             sigma2 = noise_variance(filt, X, y, init)
             residual = Ty - (path.beta * scale) @ TX.T
             sure = observer.scores(path.t, residual, sigma2)
+            ric = observer.scores_ric(path.t, residual, sigma2, X.shape[1])
             arrays[m+"_sure"] = sure
             arrays[m+"_df"] = np.asarray(observer.df)[::opts["eval_every"]]
-            extra.update(sigma2=sigma2, df_warning=int(observer.warning))
+        tau = np.sqrt(sigma2 * np.log(X.shape[1]) / len(y))
         elapsed = now()-start
         errors = np.linalg.norm(path.beta - sample.beta, axis=1)
         oracle = errors.argmin()
         scores = {ORACLE: errors, **cv.get(m, {})}
         if observer:
             scores[SURE] = sure
+            scores[RIC] = ric
         arrays[m+"_t"] = path.t
         arrays[m+"_beta"] = path.beta
         for rule, score in scores.items():
             i = np.nanargmin(score[:len(path.t)])
             abs_g = np.abs(path.gamma[i])
-            values = evaluate(path.beta[i], sample, abs_g >= 5*opts["alpha"], abs_g >= trim_lambda)
+            values = evaluate(path.beta[i], sample, abs_g >= 5*opts["alpha"],
+                              abs_g >= trim_lambda, abs_g >= tau)
             record(m, rule, elapsed, path.diverged, selected_T=path.t[i], oracle_T=path.t[oracle],
                    regret_l2=errors[i]-errors[oracle], cg_limits=path.cg_limits, lambda2=path.lambda2,
-                   **extra, **values)
+                   sigma2=sigma2, tau_univ=tau, df_warning=int(observer.warning) if observer else None,
+                   **values)
             arrays[m+"_"+rule] = score[:len(path.t)]
     for row in rows:
         row.update(cv_runtime_sec=cv_time, cv_cg_limits=cv_limits, cv_diverged=cv_failures)

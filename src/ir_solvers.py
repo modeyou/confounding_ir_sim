@@ -50,19 +50,30 @@ def hadamard(X, y, *, steps=4000, alpha=1e-4, eta=.02, eval_every=10,
                 envelope.limits if envelope else 0)
 
 
-def lava_strength(X, rng, exact_lava_svd=False):
+def lava_parameters(X, rng, lambda2=None):
+    """Estimate ridge and column RMS from the same spike/bulk decomposition."""
     n, p = X.shape
-    if exact_lava_svd:
-        return Spectrum(X).median**2 / n
     k = min(20, min(n, p) - 2)
     if k < 1:
         raise ValueError("Too few dimensions to estimate bulk energy")
     # sklearn expects an integer seed, not Generator.
-    d = randomized_svd(X, n_components=k, random_state=int(rng.integers(2**31)))[1]
+    _, d, vt = randomized_svd(X, n_components=k, random_state=int(rng.integers(2**31)))
     tau2 = (np.vdot(X, X) - d @ d) / (min(n, p) - k)
     if tau2 <= 0:
         raise ValueError("Nonpositive bulk energy")
-    return tau2 / n
+    ridge = tau2 if lambda2 is None else n * lambda2
+    if ridge <= 0:
+        raise ValueError("lambda2 must be positive")
+    bulk = ridge / (ridge + tau2)
+    correction = (ridge / (ridge + d**2) - bulk) * d**2
+    energy = bulk * np.einsum("ij,ij->j", X, X) + correction @ (vt**2)
+    return ridge/n, np.sqrt(np.maximum(energy/n, 1e-16))
+
+
+def lava_strength(X, rng, exact_lava_svd=False):
+    if exact_lava_svd:
+        return Spectrum(X).median**2 / len(X)
+    return lava_parameters(X, rng)[0]
 
 
 class Envelope:
@@ -77,17 +88,27 @@ class Envelope:
 
     def __call__(self, residual):
         self.previous, info = cg(self.operator, residual, x0=self.previous,
-                                 rtol=1e-6, atol=0., maxiter=30)
+                                 rtol=1e-6, atol=0., maxiter=60)
         if info < 0:
             raise ArithmeticError(f"CG failed: {info}")
         self.limits += int(info > 0)
         return self.previous
 
 
-def implicit_lava_ir(X, y, *, rng=None, lambda2=None, exact_lava_svd=False, **kwargs):
-    if lambda2 is None:
-        lambda2 = lava_strength(X, rng, exact_lava_svd)
-    path = hadamard(X, y, envelope=Envelope(X, lambda2), **kwargs)
+def implicit_lava_ir(X, y, *, rng=None, lambda2=None, weights=None, scale=1.,
+                     exact_lava_svd=False, **kwargs):
+    if exact_lava_svd:
+        # Legacy unbalanced SVD reference for the gradient equivalence test only.
+        if lambda2 is None:
+            lambda2 = lava_strength(X, rng, exact_lava_svd=True)
+        if weights is None:
+            weights = 1.
+    elif weights is None:
+        lambda2, weights = lava_parameters(X, rng, lambda2)
+    elif lambda2 is None:
+        raise ValueError("Precomputed weights require matching lambda2")
+    path = hadamard(X / weights, y, scale=scale * weights,
+                    envelope=Envelope(X, lambda2), **kwargs)
     path.lambda2 = lambda2
     return path
 

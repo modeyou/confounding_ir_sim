@@ -15,10 +15,11 @@ METHODS = {
     "CB-Trim-IR-med": ("trim_median", True),
     "CB-Trim-IR-adapt": ("trim_adaptive", True),
     "CB-Lava-IR": ("lava_spectral", True),
-    "Implicit-Lava-IR": ("lava_spectral", False),
+    "Implicit-Lava-IR": ("lava_spectral", True),
 }
-ORACLE, SURE, FOLD, GLOBAL, NAIVE = (
-    "Oracle", "Spectral-SURE", "Fold-Trim CV", "Global-Trim CV", "Naive CV")
+ORACLE, SURE, RIC, FOLD, GLOBAL, NAIVE = (
+    "Oracle", "Spectral-SURE", "Spectral-RIC", "Fold-Trim CV", "Global-Trim CV", "Naive CV")
+CV_FOLDS = 3
 
 
 class SpectralSure:
@@ -47,10 +48,16 @@ class SpectralSure:
         self.df.append(df)
 
     def scores(self, t, residuals, variance):
+        return self._scores(t, residuals, 2*variance)
+
+    def scores_ric(self, t, residuals, variance, p):
+        return self._scores(t, residuals, 2*variance*np.log(p))
+
+    def _scores(self, t, residuals, penalty):
         out = np.full(len(t), np.nan)
         ok = t < len(self.df)
         df = np.asarray(self.df)[t[ok]]
-        out[ok] = ((residuals[ok]**2).sum(axis=1) + 2*variance*df) / residuals.shape[1]
+        out[ok] = ((residuals[ok]**2).sum(axis=1) + penalty*df) / residuals.shape[1]
         return out
 
 
@@ -63,7 +70,7 @@ def design_pair(X, y, balanced):
 
 def add_loss(scores, label, residual, denom):
     n = residual.shape[1]
-    scores[label][:n] += np.sum(residual**2, axis=0) / (5*denom)
+    scores[label][:n] += np.sum(residual**2, axis=0) / (CV_FOLDS*denom)
     scores[label][n:] = np.inf
 
 
@@ -76,7 +83,7 @@ def cross_validate(sample, full, opts, rng, lasso_grid=None):
     lasso_losses = np.zeros_like(lasso_grid) if lasso_grid is not None else None
     limits = failures = 0
     lasso_time = 0.
-    for tr, va in KFold(5).split(sample.X):
+    for tr, va in KFold(CV_FOLDS).split(sample.X):
         X, y, scale = preprocess(sample.X[tr], sample.y[tr], sample.standardize)
         V, v, _ = preprocess(sample.X[va], sample.y[va])
         V /= scale

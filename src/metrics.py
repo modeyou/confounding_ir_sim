@@ -11,7 +11,7 @@ def support(mask, truth):
                 f1=2*tp/(s+size), support_size=size)
 
 
-def evaluate(beta, sample, mask=None, alternate=None):
+def evaluate(beta, sample, mask=None, alternate=None, universal=None):
     diff = beta - sample.beta
     err = np.linalg.norm(diff)
     truth = sample.beta != 0
@@ -19,8 +19,9 @@ def evaluate(beta, sample, mask=None, alternate=None):
                   l1_err=np.abs(diff).sum(), causal_risk=diff @ sample.sigma_E @ diff,
                   beta1_est=beta[0], beta1_err=diff[0])
     result.update(support(beta != 0 if mask is None else mask, truth))
-    if alternate is not None:
-        result.update({f"{k}_lambda": v for k, v in support(alternate, truth).items()})
+    for suffix, selected in (("lambda", alternate), ("univ", universal)):
+        if selected is not None:
+            result.update({f"{k}_{suffix}": v for k, v in support(selected, truth).items()})
     return result
 
 

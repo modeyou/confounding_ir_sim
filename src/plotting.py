@@ -5,12 +5,12 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 import numpy as np
 
-from .early_stopping import ORACLE, SURE, FOLD, GLOBAL, NAIVE
+from .early_stopping import ORACLE, SURE, RIC, FOLD, GLOBAL, NAIVE
 from .dgp import SCENARIOS
 
 COLORS = ["#155d91", "#d65731", "#008570", "#905291", "#ca8a04",
-          "#385459", "#728e32", "#c84171"]
-RULES = [ORACLE, SURE, FOLD, GLOBAL, NAIVE]
+          "#385459", "#728e32", "#c84171", "#5170ce"]
+RULES = [ORACLE, RIC, SURE, FOLD, GLOBAL, NAIVE]
 CB = "CB-Trim-IR-med"
 
 
@@ -51,7 +51,7 @@ def trajectories(dest, samples):
                 bottom.set_xlabel("Iteration (log scale)")
     handles = [Line2D([], [], color=COLORS[i], ls=":", label=r)
                for i, r in enumerate(RULES) if r != GLOBAL]
-    fig.legend(handles=handles, loc="upper center", ncol=4)
+    fig.legend(handles=handles, loc="upper center", ncol=5)
     fig.legend(*axs[1, 0].get_legend_handles_labels(), loc="lower center", ncol=6)
     fig.tight_layout(rect=(0, .035, 1, .965))
     save(fig, dest, "fig1_trajectories_S1_S2")
@@ -90,15 +90,18 @@ def legend(fig, labels, ncol):
 
 def benchmark(dest, raw):
     methods = ["Naive-Lasso", "Trim-Lasso", "Trim-SCAD", "Trim-MCP", "Vanilla-Trim-IR",
-               CB, "CB-Trim-IR-adapt", "Implicit-Lava-IR"]
-    subset = raw[raw.stopping_rule.isin(["5-fold CV", GLOBAL, SURE]) &
-                 (~raw.method.str.endswith("IR") & ~raw.method.str.startswith("CB-")
-                  | raw.stopping_rule.eq(SURE))]
+               CB, "CB-Trim-IR-adapt", "CB-Lava-IR", "Implicit-Lava-IR"]
+    ir = raw.stopping_rule.eq(RIC)
+    baseline = raw.method.isin(methods[:4]) & raw.stopping_rule.isin(["5-fold CV", GLOBAL])
+    subset = raw.loc[baseline | ir].copy()
+    for metric in ["f1", "fdr"]:
+        subset.loc[ir, metric] = raw.loc[ir, metric+"_univ"]
     fig, axes = plt.subplots(4, 1, figsize=(14, 10))
     for ax, metric in zip(axes, ["l2_err", "l1_err", "f1", "fdr"]):
         boxes(ax, subset, "method", methods, metric, metric)
-    legend(fig, methods, 4)
-    fig.tight_layout(rect=(0, 0, 1, .94))
+    legend(fig, methods, 5)
+    axes[0].set_title("IR: Spectral-RIC stopping and universal threshold for F1 / FDR")
+    fig.tight_layout(rect=(0, 0, 1, .93))
     save(fig, dest, "fig3_methods_benchmark_S1_to_S7")
 
 
@@ -108,7 +111,7 @@ def stopping(dest, raw, samples):
     for i, metric in enumerate(["l2_err", "regret_l2"]):
         boxes(fig.add_subplot(grid[i, :]), raw[raw.method == CB], "stopping_rule",
               RULES, metric, CB+"   "+metric)
-    legend(fig, RULES, 5)
+    legend(fig, RULES, 6)
     for j, data in enumerate(samples):
         ax = fig.add_subplot(grid[2, j])
         t = data[CB+"_t"]
@@ -116,12 +119,12 @@ def stopping(dest, raw, samples):
         ax.tick_params(axis="y", labelcolor=COLORS[0])
         ax.set(title=f"S{j+1}", xlabel="Iteration")
         right = ax.twinx()
-        right.plot(t, data[CB+"_sure"], color=COLORS[1], ls="--")
+        right.plot(t, data[CB+"_"+RIC], color=COLORS[1], ls="--")
         right.tick_params(axis="y", labelcolor=COLORS[1])
         if j == 0:
             ax.set_ylabel("L2 error", color=COLORS[0])
         if j == 6:
-            right.set_ylabel("Spectral-SURE", color=COLORS[1])
+            right.set_ylabel(RIC, color=COLORS[1])
     fig.tight_layout(rect=(0, 0, 1, .955))
     save(fig, dest, "fig4_early_stopping_comparison")
 

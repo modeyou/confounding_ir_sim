@@ -31,3 +31,13 @@ def test_active_cutoff_and_truncation():
     sure.step(np.array([100., 100.]))
     assert sure.warning
     assert np.isnan(sure.scores(np.arange(3), np.ones((3, 2)), 1.)[-1])
+    assert np.isnan(sure.scores_ric(np.arange(3), np.ones((3, 2)), 1., 5)[-1])
+
+
+def test_ric_penalty_on_same_degrees_of_freedom():
+    obs = SpectralSure(Filter(np.eye(2), np.array([.5, 1.])), np.eye(2), .1)
+    obs.step(np.array([2., 1.]))
+    residual = np.array([[1., 1.], [0., 1.]])
+    # df(1) = .25 * .2 + 1 * .1 = .15
+    np.testing.assert_allclose(obs.scores_ric(np.arange(2), residual, 2., 500),
+                               [1., .5 + .3*np.log(500)])
