@@ -23,11 +23,8 @@ CV_FOLDS = 3
 
 
 def stopping_index(rule, scores):
-    """Choose the left edge of the 0.5% RIC plateau on the checkpoint grid."""
-    best = np.nanargmin(scores)
-    if rule == RIC:
-        return np.flatnonzero(scores <= 1.005 * scores[best])[0]
-    return best
+    """All rules use the first exact minimum among valid checkpoints."""
+    return np.nanargmin(scores)
 
 
 class SpectralSure:

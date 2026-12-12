@@ -46,9 +46,9 @@ def test_ric_penalty_on_same_degrees_of_freedom():
                                [1., .5 + .3*np.log(500)])
 
 
-def test_ric_selects_first_near_minimum_only_for_ric():
-    scores = np.array([np.nan, 2.011, 2.010, 2.004, 2., np.nan])
-    assert stopping_index(RIC, scores) == 2
+def test_strict_minimum_ignores_nan_and_breaks_exact_ties_by_time():
+    scores = np.array([np.nan, 2.011, 2.010, 2.004, 2., 2., np.nan])
+    assert stopping_index(RIC, scores) == 4
     assert stopping_index(SURE, scores) == 4
     assert stopping_index(RIC, np.array([.001, 0., 0.])) == 1
 

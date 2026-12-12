@@ -46,12 +46,20 @@ def trial(cfg, scenario, rep):
     coef, trim_lambda = lasso_cv(A, b)
     init = coef/w
     elapsed = now()-start
-    record("Trim-Lasso", GLOBAL, elapsed, selected_lambda=trim_lambda,
-           **evaluate(init/scale, sample))
     variance = noise_variance(Q, X, y, init)
+    trim_lasso_init_sec = now()-start
+    log_p_over_n = np.log(X.shape[1]) / len(y)
+    trim_tau = np.sqrt(variance * log_p_over_n)
+
+    def record_trim(method, rule, seconds, lam, gamma):
+        record(method, rule, seconds, selected_lambda=lam, sigma2=variance, tau_univ=trim_tau,
+               **evaluate(gamma/w/scale, sample, universal=np.abs(gamma) >= trim_tau))
+
+    record_trim("Trim-Lasso", GLOBAL, elapsed, trim_lambda, coef)
+    start = now()
     ddl = guo_ddl(X, y, init, variance, scale[0])
     err = ddl["beta1_est"] - sample.beta[0]
-    record("Guo-DDL", "DDL", now()-start, beta1_err=err, sigma2=variance,
+    record("Guo-DDL", "DDL", trim_lasso_init_sec + (now()-start), beta1_err=err, sigma2=variance,
            ddl_ci_covered=int(abs(err) <= ddl["ddl_ci_length"]/2), **ddl)
 
     full = {}
@@ -71,13 +79,11 @@ def trial(cfg, scenario, rep):
         start = now()
         lam = grid[losses.argmin()]
         coef = Lasso(alpha=lam, fit_intercept=False, max_iter=10000).fit(A, b).coef_
-        record("Trim-Lasso", FOLD, now()-start+lasso_time, selected_lambda=lam,
-               **evaluate(coef/w/scale, sample))
+        record_trim("Trim-Lasso", FOLD, now()-start+lasso_time, lam, coef)
     for penalty in ("SCAD", "MCP"):
         start = now()
         coef, lam = nonconvex_cv(A, b, penalty)
-        record("Trim-"+penalty, GLOBAL, now()-start, selected_lambda=lam,
-               **evaluate(coef/w/scale, sample))
+        record_trim("Trim-"+penalty, GLOBAL, now()-start, lam, coef)
 
     methods = list(METHODS)
     if cfg.get("run_dual_gd", False):
@@ -112,7 +118,7 @@ def trial(cfg, scenario, rep):
             ric = observer.scores_ric(path.t, residual, sigma2, X.shape[1])
             arrays[m+"_sure"] = sure
             arrays[m+"_df"] = np.asarray(observer.df)[::opts["eval_every"]]
-        tau = np.sqrt(sigma2 * np.log(X.shape[1]) / len(y))
+        tau = np.sqrt(sigma2 * log_p_over_n)
         elapsed = now()-start
         errors = np.linalg.norm(path.beta - sample.beta, axis=1)
         oracle = errors.argmin()
@@ -133,7 +139,8 @@ def trial(cfg, scenario, rep):
                    **values)
             arrays[m+"_"+rule] = score[:len(path.t)]
     for row in rows:
-        row.update(cv_runtime_sec=cv_time, cv_cg_limits=cv_limits, cv_diverged=cv_failures)
+        row.update(trim_lasso_init_sec=trim_lasso_init_sec, cv_runtime_sec=cv_time,
+                   cv_cg_limits=cv_limits, cv_diverged=cv_failures)
     return pd.DataFrame(rows), arrays
 
 

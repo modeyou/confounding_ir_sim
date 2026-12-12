@@ -29,8 +29,15 @@ def test_serial_parallel_and_resume(tmp_path):
     cfg["n_jobs"] = 2
     run(cfg, parallel, figures=False)
     def numerical(folder):
-        return pd.read_csv(folder/"raw_trials.csv", float_precision="round_trip").drop(
-            columns=["runtime_sec", "cv_runtime_sec"])
+        raw = pd.read_csv(folder/"raw_trials.csv", float_precision="round_trip")
+        assert (raw.trim_lasso_init_sec > 0).all()
+        assert raw.groupby(["scenario", "rep_id"]).trim_lasso_init_sec.nunique().eq(1).all()
+        trim = raw[raw.method.isin(["Trim-Lasso", "Trim-SCAD", "Trim-MCP"])]
+        assert len(trim) == 4 * len(cfg["scenarios"])
+        assert trim[["f1_univ", "fdr_univ"]].notna().all().all()
+        assert (trim.support_size_univ <= trim.support_size).all()
+        np.testing.assert_allclose(trim.tau_univ, np.sqrt(trim.sigma2 * np.log(70) / 50))
+        return raw.drop(columns=["runtime_sec", "cv_runtime_sec", "trim_lasso_init_sec"])
     pd.testing.assert_frame_equal(numerical(serial), numerical(parallel), check_exact=True)
     before = (parallel/"raw_trials.csv").read_bytes()
     run(cfg, parallel, resume=True, figures=False)
