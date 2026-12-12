@@ -1,8 +1,11 @@
 import numpy as np
 
-from src.early_stopping import SpectralSure
+from threadpoolctl import threadpool_limits
+
+from src.dgp import generate, preprocess, trial_rng
+from src.early_stopping import RIC, SURE, SpectralSure, stopping_index
 from src.ir_solvers import hadamard
-from src.spectral import Filter
+from src.spectral import Filter, Spectrum, balance
 
 
 def test_identity_matches_standard_sure_and_growth():
@@ -10,7 +13,7 @@ def test_identity_matches_standard_sure_and_growth():
     X = np.eye(n)*np.sqrt(n)
     y = X[:, 0]*2
     eta, alpha = .02, 1e-4
-    sure = SpectralSure(Filter(np.eye(n), np.ones(n)), X, eta)
+    sure = SpectralSure(Filter(np.eye(n), np.ones(n)), X, eta, active_tol=1e-8)
     path = hadamard(X, y, steps=220, eval_every=1, alpha=alpha, eta=eta, observer=sure)
     residual = y - path.beta @ X.T
     a = b = np.full(n, alpha)
@@ -41,3 +44,33 @@ def test_ric_penalty_on_same_degrees_of_freedom():
     # df(1) = .25 * .2 + 1 * .1 = .15
     np.testing.assert_allclose(obs.scores_ric(np.arange(2), residual, 2., 500),
                                [1., .5 + .3*np.log(500)])
+
+
+def test_ric_selects_first_near_minimum_only_for_ric():
+    scores = np.array([np.nan, 2.011, 2.010, 2.004, 2., np.nan])
+    assert stopping_index(RIC, scores) == 2
+    assert stopping_index(SURE, scores) == 4
+    assert stopping_index(RIC, np.array([.001, 0., 0.])) == 1
+
+
+def test_block_screens_each_step_and_clears_after_update():
+    obs = SpectralSure(Filter(np.eye(2), np.ones(2)), np.eye(2), .1, df_stride=5)
+    for i in range(10):
+        obs.step(np.array([5e-7, .5 if i < 4 else 0.]))
+    np.testing.assert_allclose(obs.df, [0.]*5 + [.2]*6)
+
+
+@threadpool_limits.wrap(limits=1)
+def test_s1_plateau_df_stride():
+    sample = generate("S1_bench", trial_rng(20261212, "S1_bench", 0))
+    X, y, _ = preprocess(sample.X, sample.y)
+    Q = Spectrum(X).transform("trim_median")
+    A, _ = balance(Q.apply(X))
+    traces = []
+    for stride in (1, 5):
+        obs = SpectralSure(Q, A, .02, df_stride=stride)
+        path = hadamard(A, Q.apply(y), steps=1500, eval_every=15, observer=obs)
+        assert not path.diverged and not obs.warning
+        traces.append(np.asarray(obs.df)[900:1501:15])
+    assert traces[0].min() > 1.
+    assert np.max(np.abs(traces[0] - traces[1])) < .02

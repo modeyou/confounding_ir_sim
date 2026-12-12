@@ -22,8 +22,23 @@ ORACLE, SURE, RIC, FOLD, GLOBAL, NAIVE = (
 CV_FOLDS = 3
 
 
+def stopping_index(rule, scores):
+    """Choose the left edge of the 0.5% RIC plateau on the checkpoint grid."""
+    best = np.nanargmin(scores)
+    if rule == RIC:
+        return np.flatnonzero(scores <= 1.005 * scores[best])[0]
+    return best
+
+
 class SpectralSure:
-    def __init__(self, Q, design, eta):
+    def __init__(self, Q, design, eta, *, alpha=1e-4, active_tol=None, df_stride=1):
+        if not isinstance(df_stride, int) or df_stride < 1:
+            raise ValueError("df_stride must be a positive integer")
+        self.active_tol = max(1e-6, 100 * alpha**2) if active_tol is None else active_tol
+        if not np.isfinite(self.active_tol) or self.active_tol < 0:
+            raise ValueError("active_tol must be finite and nonnegative")
+        self.df_stride = df_stride
+        self.w_acc = np.zeros(design.shape[1])
         self.Z = np.asfortranarray(Q.U.T @ design)
         self.weights = Q.s**2
         self.P = np.eye(len(Q.s))
@@ -35,12 +50,18 @@ class SpectralSure:
     def step(self, weights):
         if self.warning:
             return
-        active = np.flatnonzero(weights > 1e-8)
+        # Screen before summation so longer blocks do not lower the cutoff.
+        np.add(self.w_acc, weights, out=self.w_acc, where=weights > self.active_tol)
+        if len(self.df) % self.df_stride:
+            self.df.append(self.df[-1])
+            return
+        active = np.flatnonzero(self.w_acc)
         if active.size:
             Z = self.Z if active.size == weights.size else self.Z[:, active]
             tmp = Z.T @ self.P
-            tmp *= (self.rate * weights[active])[:, None]
+            tmp *= (self.rate * self.w_acc[active])[:, None]
             self.P -= Z @ tmp
+            self.w_acc.fill(0.)
         df = self.weights @ (1. - self.P.diagonal())
         if not 0 <= df <= self.trace:
             self.warning = True

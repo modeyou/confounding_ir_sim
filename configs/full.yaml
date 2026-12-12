@@ -4,6 +4,7 @@ B: 100
 n_jobs: 4
 scenarios: [S1_bench, S2_hetero_beta, S3_skewed_conf, S4_corr_AR1, S5_high_q, S6_sparse_conf, S7_no_conf]
 dgp: {n: 300, p: 500, sigma_e: 1.0, sigma_delta: 1.0}
-solver: {steps: 4000, alpha: 0.0001, eta: 0.02, eval_every: 10}
+solver: {steps: 4500, alpha: 0.0001, eta: 0.02, eval_every: 20}
+spectral_sure: {df_stride: 5}
 fold_lasso: true
 run_dual_gd: false

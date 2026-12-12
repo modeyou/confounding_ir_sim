@@ -6,4 +6,5 @@ scenarios: [S1_bench, S2_hetero_beta, S3_skewed_conf, S4_corr_AR1, S5_high_q, S6
 dgp: {n: 300, p: 500, sigma_e: 1.0, sigma_delta: 1.0}
 solver: {steps: 3000, alpha: 0.0001, eta: 0.02, eval_every: 15}
 run_dual_gd: false
+spectral_sure: {df_stride: 5}
 fold_lasso: true

@@ -5,7 +5,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 import numpy as np
 
-from .early_stopping import ORACLE, SURE, RIC, FOLD, GLOBAL, NAIVE
+from .early_stopping import ORACLE, SURE, RIC, FOLD, GLOBAL, NAIVE, stopping_index
 from .dgp import SCENARIOS
 
 COLORS = ["#155d91", "#d65731", "#008570", "#905291", "#ca8a04",
@@ -39,7 +39,7 @@ def trajectories(dest, samples):
             for i, rule in enumerate(RULES):
                 key = method+"_"+rule
                 if key in data and rule != GLOBAL:
-                    stop = data[method+"_t"][np.nanargmin(data[key])]
+                    stop = data[method+"_t"][stopping_index(rule, data[key])]
                     if stop:
                         top.axvline(stop, color=COLORS[i], linestyle=":", lw=1.6)
             if not k:
@@ -119,7 +119,9 @@ def stopping(dest, raw, samples):
         ax.tick_params(axis="y", labelcolor=COLORS[0])
         ax.set(title=f"S{j+1}", xlabel="Iteration")
         right = ax.twinx()
-        right.plot(t, data[CB+"_"+RIC], color=COLORS[1], ls="--")
+        ric = data[CB+"_"+RIC]
+        right.plot(t, ric, color=COLORS[1], ls="--", marker="o",
+                   markevery=[stopping_index(RIC, ric)], markersize=5)
         right.tick_params(axis="y", labelcolor=COLORS[1])
         if j == 0:
             ax.set_ylabel("L2 error", color=COLORS[0])

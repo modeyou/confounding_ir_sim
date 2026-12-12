@@ -14,7 +14,7 @@ from threadpoolctl import threadpool_limits
 from .baselines import guo_ddl, lasso_cv, noise_variance, nonconvex_cv
 from .dgp import generate, preprocess, trial_rng
 from .early_stopping import (METHODS, ORACLE, SURE, RIC, FOLD, GLOBAL,
-                             SpectralSure, cross_validate, design_pair)
+                             SpectralSure, cross_validate, design_pair, stopping_index)
 from .ir_solvers import dual_gd_ir, hadamard, implicit_lava_ir, lava_parameters
 from .metrics import evaluate, summarize
 from .spectral import Spectrum, balance
@@ -99,7 +99,8 @@ def trial(cfg, scenario, rep):
             else:
                 Z, _, weight = design_pair(TX, Ty, cb)
             filt = spectrum.transform(kind, ridge if m == "Implicit-Lava-IR" else None)
-            observer = SpectralSure(filt, Z, opts["eta"])
+            observer = SpectralSure(filt, Z, opts["eta"], alpha=opts["alpha"],
+                                    **cfg.get("spectral_sure", {}))
             if m == "Implicit-Lava-IR":
                 path = implicit_lava_ir(X, y, lambda2=ridge, weights=weight, scale=scale,
                                         observer=observer, **opts)
@@ -122,7 +123,7 @@ def trial(cfg, scenario, rep):
         arrays[m+"_t"] = path.t
         arrays[m+"_beta"] = path.beta
         for rule, score in scores.items():
-            i = np.nanargmin(score[:len(path.t)])
+            i = stopping_index(rule, score[:len(path.t)])
             abs_g = np.abs(path.gamma[i])
             values = evaluate(path.beta[i], sample, abs_g >= 5*opts["alpha"],
                               abs_g >= trim_lambda, abs_g >= tau)
